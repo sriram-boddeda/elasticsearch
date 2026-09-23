@@ -19,6 +19,7 @@ import org.elasticsearch.xpack.esql.core.tree.Source;
 import org.elasticsearch.xpack.esql.core.type.DataType;
 import org.elasticsearch.xpack.esql.plan.logical.LogicalPlan;
 import org.elasticsearch.xpack.esql.plan.logical.promql.HistogramFunctionCall;
+import org.elasticsearch.xpack.esql.plan.logical.promql.selector.LabelMatcher;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -74,6 +75,9 @@ public final class TranslationContext {
 
     /** No columns: a scalar's header, and the identity of {@link #union(TranslationContext[])}. */
     public static final TranslationContext PassThrough = new TranslationContext(Set.of(), Set.of(), Map.of());
+
+    /** The metric name as a context, for nodes that drop or pair on it. */
+    static final TranslationContext _METRIC_NAME = finite(List.of(LabelMatcher.NAME));
 
     /** The classic-histogram bucket bound as a context, for the histogram functions that consume it. */
     static final TranslationContext _LE = finite(List.of(HistogramFunctionCall.LE_LABEL));

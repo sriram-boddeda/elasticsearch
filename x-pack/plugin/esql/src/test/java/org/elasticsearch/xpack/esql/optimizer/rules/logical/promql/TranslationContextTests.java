@@ -27,6 +27,7 @@ import java.util.Map;
 import java.util.Set;
 
 import static org.elasticsearch.xpack.esql.optimizer.rules.logical.promql.TranslationContext.PassThrough;
+import static org.elasticsearch.xpack.esql.optimizer.rules.logical.promql.TranslationContext._METRIC_NAME;
 import static org.elasticsearch.xpack.esql.optimizer.rules.logical.promql.TranslationContext.bind;
 import static org.elasticsearch.xpack.esql.optimizer.rules.logical.promql.TranslationContext.filter;
 import static org.elasticsearch.xpack.esql.optimizer.rules.logical.promql.TranslationContext.finite;
@@ -61,7 +62,7 @@ public class TranslationContextTests extends ESTestCase {
     }
 
     public void testOpenLiftsAFiniteHeaderIntoAPackedColumn() {
-        TranslationContext dropped = union(finite(List.of("pod")), finite(List.of("__name__")));
+        TranslationContext dropped = union(finite(List.of("pod")), _METRIC_NAME);
         assertThat(open(dropped), equalTo(open(Set.of("pod", "__name__"))));
         // a `without (pod)` requirement, as written in the translator
         TranslationContext below = union(sub(open(), dropped), open(dropped));
