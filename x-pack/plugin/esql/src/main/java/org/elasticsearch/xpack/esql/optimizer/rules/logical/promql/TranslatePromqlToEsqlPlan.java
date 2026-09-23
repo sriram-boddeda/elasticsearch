@@ -223,11 +223,15 @@ public final class TranslatePromqlToEsqlPlan extends AnalyzerRules.Parameterized
                 return doTranslateFinal(ir.plan(), packingColumn(ir.context()), ir.kind().constant);
             }
 
-            // Compile every branch as its own module (own step/value ids, own shifted evaluation timestamp), then link.
-            var intermediateResultPlan = doTranslateUnion(
-                branches.stream().map(b -> translateIntermediate(b, new NameId(), new NameId())).toList()
-            );
-            return doTranslateFinal(intermediateResultPlan, null, false);
+            var intermediateResults = new ArrayList<IntermediateResult>(branches.size());
+            for (var branch : branches) {
+                intermediateResults.add(translateIntermediate(branch, new NameId(), new NameId()));
+            }
+
+            Attribute packing = commonPacking(intermediateResults);
+            LogicalPlan intermediateResultPlan = doTranslateUnion(intermediateResults);
+
+            return doTranslateFinal(intermediateResultPlan, packing, false);
         }
 
         // -- helpers --
@@ -261,24 +265,21 @@ public final class TranslatePromqlToEsqlPlan extends AnalyzerRules.Parameterized
                 var ir = intermediateResults.get(i);
                 LogicalPlan branchPlan = ir.plan();
                 // Each branch is projected to its public shape: value, step, its labels, its series identity
-                // (renamed to `_timeseries` for name-based union alignment) and the branch tag. The explicit
-                // projection also pins the page layout to the branch output: pages cross an exchange and an
-                // Eval below (the value double-cast) can name-shadow a column, leaving its channel in the
-                // page but not in output() (see #158164).
+                // (with its natural name, e.g. `_timeseries$__name__`) and the branch tag. The union aligns
+                // columns by name and the dedup below keys on every non-value column. The final rename to
+                // `_timeseries` is deferred to emitFinalProjection so the dedup groups on semantically
+                // consistent keys. The explicit projection also pins the page layout to the branch output:
+                // pages cross an exchange and an Eval below (the value double-cast) can name-shadow a column,
+                // leaving its channel in the page but not in output() (see #158164).
                 var branchOutput = new ArrayList<Attribute>();
                 branchOutput.add(ir.valueColumn());
                 branchOutput.add(ir.step());
                 for (String label : ir.context().finiteColumns()) {
                     branchOutput.add(ir.getExpr(label));
                 }
-                Attribute identity = packingColumn(ir.context());
-                if (identity != null) {
-                    if (identity.name().equals(MetadataAttribute.TIMESERIES) == false) {
-                        var alias = new Alias(source, MetadataAttribute.TIMESERIES, identity, new NameId());
-                        branchPlan = new Eval(source, branchPlan, List.of(alias));
-                        identity = alias.toAttribute();
-                    }
-                    branchOutput.add(identity);
+                Attribute packing = packingColumn(ir.context());
+                if (packing != null) {
+                    branchOutput.add(packing);
                 }
                 // Drop null-valued rows per branch so an absent left side does not shadow a present right side.
                 branchPlan = emitNullsFilter(source, branchPlan, ir.valueColumn());
@@ -1397,4 +1398,20 @@ public final class TranslatePromqlToEsqlPlan extends AnalyzerRules.Parameterized
         return Predicates.combineOr(expr);
     }
 
+    private static Attribute commonPacking(List<IntermediateResult> parts) {
+        Attribute unionPacking = null;
+        for (int i = 0; i < parts.size(); i++) {
+            var ir = parts.get(i);
+            var branchPacking = packingColumn(ir.context());
+            if (i == 0) {
+                unionPacking = branchPacking;
+            } else if (unionPacking != null) {
+                if (branchPacking == null || unionPacking.name().equals(branchPacking.name()) == false) {
+                    unionPacking = null;
+                }
+            }
+        }
+
+        return unionPacking;
+    }
 }
